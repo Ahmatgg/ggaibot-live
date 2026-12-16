@@ -1,3 +1,27 @@
+{
+  "name": "ggaibot-live",
+  "version": "1.0.0",
+  "description": "GG AI Bot - real deposits & automatic withdrawals",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^11.5.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.4",
+    "express": "^4.21.0",
+    "jsonwebtoken": "^9.0.2",
+    "node-fetch": "^2.7.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
+
 /**
  * GG AI Bot Backend
  * - User accounts + balances
@@ -305,6 +329,33 @@ app.get('/api/withdrawals/my', auth, (req, res) => {
     FROM withdrawals WHERE user_id = ? ORDER BY created_at DESC LIMIT 50
   `).all(req.user.id);
   res.json(rows);
+});
+
+
+// ---------- Bot simulated profit tick ----------
+app.post('/api/bot/tick', auth, (req, res) => {
+  const user = db.prepare('SELECT balance_eth FROM users WHERE id = ?').get(req.user.id);
+  if (!user || user.balance_eth < 0.001) {
+    return res.status(400).json({ error: 'Need at least 0.001 ETH balance to run bot' });
+  }
+  // Small random profit or rare small loss (mostly profit)
+  const r = Math.random();
+  let change;
+  if (r < 0.15) {
+    change = -(Math.random() * 0.0003 + 0.00005); // small loss
+  } else {
+    change = Math.random() * 0.0008 + 0.0001; // small profit
+  }
+  // Cap so balance can't go negative from a tick
+  if (user.balance_eth + change < 0) change = -user.balance_eth * 0.1;
+
+  db.prepare('UPDATE users SET balance_eth = balance_eth + ? WHERE id = ?').run(change, req.user.id);
+  const updated = db.prepare('SELECT balance_eth FROM users WHERE id = ?').get(req.user.id);
+  res.json({
+    change_eth: change,
+    balance_eth: updated.balance_eth,
+    type: change >= 0 ? 'profit' : 'loss'
+  });
 });
 
 app.get('/api/balance', auth, (req, res) => {
