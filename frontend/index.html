@@ -669,7 +669,26 @@
       }
     }
 
-    // Simple client-side bot simulation (profits only when user has balance)
+    async function botTick() {
+      try {
+        const data = await api('/api/bot/tick', { method: 'POST', body: '{}' });
+        document.getElementById('bal').textContent = Number(data.balance_eth).toFixed(6);
+        const sign = data.change_eth >= 0 ? '+' : '';
+        document.getElementById('bot-log').textContent =
+          (data.type === 'profit' ? 'Profit ' : 'Loss ') + sign + Number(data.change_eth).toFixed(6) + ' ETH';
+        document.getElementById('bot-status').textContent = 'Bot running — trading';
+      } catch (e) {
+        document.getElementById('bot-log').textContent = e.message;
+        if (String(e.message).includes('0.001')) {
+          botOn = false;
+          if (botTimer) clearInterval(botTimer);
+          document.getElementById('bot-btn').textContent = 'Start Bot';
+          document.getElementById('bot-btn').className = 'btn btn-green';
+          document.getElementById('bot-status').textContent = 'Bot stopped — low balance';
+        }
+      }
+    }
+
     function toggleBot() {
       if (botOn) {
         botOn = false;
@@ -690,15 +709,8 @@
       document.getElementById('bot-btn').className = 'btn btn-red';
       document.getElementById('bot-status').textContent = 'Bot running — analyzing markets';
       document.getElementById('bot-log').textContent = 'Scanning ETH pairs...';
-      botTimer = setInterval(() => {
-        const msgs = [
-          'Analyzing ETH momentum...',
-          'Scalp setup found...',
-          'Monitoring order flow...',
-          'Waiting for confirmation...'
-        ];
-        document.getElementById('bot-log').textContent = msgs[Math.floor(Math.random() * msgs.length)];
-      }, 4000);
+      botTick();
+      botTimer = setInterval(botTick, 8000);
     }
 
     if (token && API) enterApp();
