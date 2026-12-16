@@ -673,10 +673,8 @@
       try {
         const data = await api('/api/bot/tick', { method: 'POST', body: '{}' });
         document.getElementById('bal').textContent = Number(data.balance_eth).toFixed(6);
-        const sign = data.change_eth >= 0 ? '+' : '';
-        document.getElementById('bot-log').textContent =
-          (data.type === 'profit' ? 'Profit ' : 'Loss ') + sign + Number(data.change_eth).toFixed(6) + ' ETH';
-        document.getElementById('bot-status').textContent = 'Bot running — trading';
+        document.getElementById('bot-log').textContent = data.message || 'Running...';
+        document.getElementById('bot-status').textContent = 'Bot running — monitoring markets (balance only changes on real deposits/withdrawals)';
       } catch (e) {
         document.getElementById('bot-log').textContent = e.message;
         if (String(e.message).includes('0.001')) {
