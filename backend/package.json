@@ -1,15 +1,13 @@
 {
   "name": "ggaibot-live",
-  "version": "1.0.0",
-  "description": "GG AI Bot - real deposits & automatic withdrawals",
+  "version": "1.0.1",
+  "description": "GG AI Bot backend",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js"
+    "start": "node server.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
-    "better-sqlite3": "^11.5.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "ethers": "^6.13.4",
