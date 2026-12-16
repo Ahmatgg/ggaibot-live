@@ -260,21 +260,26 @@ app.get('/api/balance', auth, (req, res) => {
   res.json({ balance_eth: user ? user.balance_eth : 0 });
 });
 
-// Bot profit tick
+// Bot status only — does NOT change balance (no fake profits)
+// Balance only changes from real verified deposits and real withdrawals
 app.post('/api/bot/tick', auth, (req, res) => {
   const user = db.users.find(u => u.id === req.user.id);
   if (!user || Number(user.balance_eth) < 0.001) {
     return res.status(400).json({ error: 'Need at least 0.001 ETH balance to run bot' });
   }
-  const r = Math.random();
-  let change = r < 0.15
-    ? -(Math.random() * 0.0003 + 0.00005)
-    : (Math.random() * 0.0008 + 0.0001);
-  if (Number(user.balance_eth) + change < 0) change = -Number(user.balance_eth) * 0.1;
-
-  user.balance_eth = Number(user.balance_eth) + change;
-  saveDb(db);
-  res.json({ change_eth: change, balance_eth: user.balance_eth, type: change >= 0 ? 'profit' : 'loss' });
+  const msgs = [
+    'Scanning ETH pairs...',
+    'Analyzing momentum...',
+    'Monitoring order flow...',
+    'Waiting for setup...',
+    'Watching liquidity...'
+  ];
+  res.json({
+    balance_eth: user.balance_eth,
+    change_eth: 0,
+    type: 'status',
+    message: msgs[Math.floor(Math.random() * msgs.length)]
+  });
 });
 
 // Admin credit
