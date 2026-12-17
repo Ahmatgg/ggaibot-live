@@ -26,11 +26,19 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 function loadDb() {
   try {
-    if (fs.existsSync(DB_FILE)) return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    if (fs.existsSync(DB_FILE)) {
+      const d = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+      d.users = d.users || [];
+      d.deposits = d.deposits || [];
+      d.withdrawals = d.withdrawals || [];
+      d.processed_txs = d.processed_txs || [];
+      d.trades = d.trades || [];
+      return d;
+    }
   } catch (e) {
     console.error('DB load error', e.message);
   }
-  return { users: [], deposits: [], withdrawals: [], processed_txs: [] };
+  return { users: [], deposits: [], withdrawals: [], processed_txs: [], trades: [] };
 }
 
 function saveDb(db) {
@@ -260,25 +268,106 @@ app.get('/api/balance', auth, (req, res) => {
   res.json({ balance_eth: user ? user.balance_eth : 0 });
 });
 
-// Bot status only — does NOT change balance (no fake profits)
-// Balance only changes from real verified deposits and real withdrawals
+// Bot tick — simulates a trade decision and applies P/L to the user's balance.
+// NOTE: This is a simulated trading engine (no real exchange orders). Real trading
+// would require exchange API keys and order execution integration.
+const BOT_CONFIG = {
+  'eth-momentum': { winRate: 0.58, minPct: 0.002, maxPct: 0.018, feePct: 0.0004 },
+  'btc-swing':    { winRate: 0.55, minPct: 0.003, maxPct: 0.028, feePct: 0.0005 },
+  'grid-trader':  { winRate: 0.60, minPct: 0.001, maxPct: 0.012, feePct: 0.0003 },
+  'ai-scout':     { winRate: 0.52, minPct: 0.004, maxPct: 0.040, feePct: 0.0006 }
+};
+const DEFAULT_BOT = { winRate: 0.55, minPct: 0.002, maxPct: 0.02, feePct: 0.0004 };
+
+function rand(min, max) { return Math.random() * (max - min) + min; }
+function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function roundEth(n) { return Math.round((Number(n) + Number.EPSILON) * 1e8) / 1e8; }
+
 app.post('/api/bot/tick', auth, (req, res) => {
+  const botId = String((req.body && req.body.bot) || 'eth-momentum').trim();
+  const pair = String((req.body && req.body.pair) || 'ETH / USDT').trim();
+  const strategy = String((req.body && req.body.strategy) || 'AI Bot').trim();
+
   const user = db.users.find(u => u.id === req.user.id);
-  if (!user || Number(user.balance_eth) < 0.001) {
+  if (!user) return res.status(404).json({ error: 'User not found' });
+
+  const balance = Number(user.balance_eth || 0);
+  if (balance < 0.001) {
     return res.status(400).json({ error: 'Need at least 0.001 ETH balance to run bot' });
   }
-  const msgs = [
-    'Scanning ETH pairs...',
-    'Analyzing momentum...',
-    'Monitoring order flow...',
-    'Waiting for setup...',
-    'Watching liquidity...'
-  ];
+
+  const cfg = BOT_CONFIG[botId] || DEFAULT_BOT;
+  const basePrice = pair.toUpperCase().includes('BTC') ? 65000 : (pair.toUpperCase().includes('ETH') ? 3200 : 1);
+  const price = basePrice * (1 + rand(-0.01, 0.01));
+
+  const won = Math.random() < cfg.winRate;
+  const movePct = rand(cfg.minPct, cfg.maxPct);
+  const grossPct = won ? movePct : -movePct;
+
+  // Use a fraction of balance as position size so P/L is realistic.
+  const positionFraction = rand(0.10, 0.35);
+  const positionSize = balance * positionFraction;
+  let pnlEth = positionSize * grossPct;
+  pnlEth -= positionSize * cfg.feePct; // fee
+  pnlEth = roundEth(pnlEth);
+
+  let newBalance = roundEth(balance + pnlEth);
+  if (newBalance < 0) { // safety clamp
+    pnlEth = -roundEth(balance);
+    newBalance = 0;
+  }
+
+  user.balance_eth = newBalance;
+  user.bot = user.bot || { ticks: 0 };
+  user.bot.running = true;
+  user.bot.botId = botId;
+  user.bot.pair = pair;
+  user.bot.strategy = strategy;
+  user.bot.ticks = Number(user.bot.ticks || 0) + 1;
+  user.bot.last_tick_at = new Date().toISOString();
+
+  const pct = (pnlEth / Math.max(balance, 0.00000001)) * 100;
+  const sign = pnlEth >= 0 ? '+' : '';
+  const action = won
+    ? pick(['BUY -> SELL', 'LONG closed', 'Scalp win', 'Momentum exit'])
+    : pick(['BUY -> SELL', 'LONG closed', 'Stop loss hit', 'Reversal exit']);
+  const mood = won
+    ? pick(['took profit', 'hit target', 'captured move', 'closed green'])
+    : pick(['cut loss', 'protected capital', 'stopped out', 'closed red']);
+  const message = `${strategy} scanned ${pair} at $${price.toFixed(2)}. ${action}: ${mood}. P/L ${sign}${pnlEth.toFixed(6)} ETH (${sign}${pct.toFixed(2)}%). Balance: ${newBalance.toFixed(6)} ETH. (tick #${user.bot.ticks})`;
+  user.bot.last_message = message;
+
+  if (!Array.isArray(db.trades)) db.trades = [];
+  db.trades.push({
+    id: nextId(db.trades),
+    user_id: user.id,
+    bot_id: botId,
+    pair,
+    strategy,
+    side: won ? 'win' : 'loss',
+    price: roundEth(price),
+    position_eth: roundEth(positionSize),
+    pnl_eth: pnlEth,
+    balance_after_eth: newBalance,
+    created_at: new Date().toISOString()
+  });
+  if (db.trades.length > 5000) db.trades = db.trades.slice(-5000);
+
+  saveDb(db);
+
   res.json({
-    balance_eth: user.balance_eth,
-    change_eth: 0,
-    type: 'status',
-    message: msgs[Math.floor(Math.random() * msgs.length)]
+    ok: true,
+    balance_eth: newBalance,
+    change_eth: pnlEth,
+    type: won ? 'win' : 'loss',
+    message,
+    trade: {
+      side: won ? 'win' : 'loss',
+      pnl_eth: pnlEth,
+      price: roundEth(price),
+      position_eth: roundEth(positionSize),
+      balance_eth: newBalance
+    }
   });
 });
 

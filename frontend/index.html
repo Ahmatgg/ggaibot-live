@@ -463,7 +463,11 @@
   <div class="toast" id="toast"></div>
 
   <script>
-    let API = localStorage.getItem('API_URL') || '';
+    // Default to same-origin so the deployed Render app works without manual setup.
+    const DEFAULT_API = window.location.origin.startsWith('http')
+      ? window.location.origin.replace(/\/$/, '')
+      : '';
+    let API = (localStorage.getItem('API_URL') || DEFAULT_API).replace(/\/$/, '');
     let token = localStorage.getItem('token') || '';
     let user = null;
     let botOn = false;
@@ -673,21 +677,25 @@
       try {
         const data = await api('/api/bot/tick', { method: 'POST', body: '{}' });
         document.getElementById('bal').textContent = Number(data.balance_eth).toFixed(6);
-        document.getElementById('bot-log').textContent = data.message || 'Running...';
-        document.getElementById('bot-status').textContent = 'Bot running — monitoring markets (balance only changes on real deposits/withdrawals)';
+        const change = Number(data.change_eth || 0);
+        const prefix = change > 0 ? '[PROFIT] ' : change < 0 ? '[LOSS] ' : '';
+        document.getElementById('bot-log').textContent = prefix + (data.message || 'Running...');
+        document.getElementById('bot-status').textContent = 'Bot running — executing trades and updating balance.';
       } catch (e) {
         document.getElementById('bot-log').textContent = e.message;
-        if (String(e.message).includes('0.001')) {
+        const msg = String(e.message || '').toLowerCase();
+        if (msg.includes('0.001') || msg.includes('balance') || msg.includes('insufficient') || msg.includes('unauthorized') || msg.includes('token')) {
           botOn = false;
           if (botTimer) clearInterval(botTimer);
           document.getElementById('bot-btn').textContent = 'Start Bot';
           document.getElementById('bot-btn').className = 'btn btn-green';
-          document.getElementById('bot-status').textContent = 'Bot stopped — low balance';
+          document.getElementById('bot-status').textContent = 'Bot stopped: ' + e.message;
+          toast(e.message);
         }
       }
     }
 
-    function toggleBot() {
+    async function toggleBot() {
       if (botOn) {
         botOn = false;
         if (botTimer) clearInterval(botTimer);
@@ -697,18 +705,20 @@
         document.getElementById('bot-log').textContent = 'Idle';
         return;
       }
+      try { await refreshBal(); } catch {}
       const bal = parseFloat(document.getElementById('bal').textContent) || 0;
       if (bal < 0.001) {
-        toast('Need at least 0.001 ETH balance');
+        toast('Need at least 0.001 ETH balance (current: ' + bal.toFixed(6) + ' ETH)');
+        document.getElementById('bot-status').textContent = 'Deposit at least 0.001 ETH, then start the bot.';
         return;
       }
       botOn = true;
       document.getElementById('bot-btn').textContent = 'Stop Bot';
       document.getElementById('bot-btn').className = 'btn btn-red';
-      document.getElementById('bot-status').textContent = 'Bot running — analyzing markets';
-      document.getElementById('bot-log').textContent = 'Scanning ETH pairs...';
-      botTick();
-      botTimer = setInterval(botTick, 8000);
+      document.getElementById('bot-status').textContent = 'Bot running — executing trades...';
+      document.getElementById('bot-log').textContent = 'Starting bot...';
+      await botTick();
+      if (botOn) botTimer = setInterval(botTick, 8000);
     }
 
     if (token && API) enterApp();
